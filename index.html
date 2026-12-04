@@ -192,6 +192,7 @@ const ease = {
   outBack: (t, s = 2.4) => { t = clamp(t, 0, 1) - 1; return t * t * ((s + 1) * t + s) + 1; },
   outElastic: t => { t = clamp(t, 0, 1); return t === 0 ? 0 : t === 1 ? 1 : Math.pow(2, -9 * t) * Math.sin((t * 9 - 0.75) * 2.094) + 1; },
   outCubic: t => 1 - Math.pow(1 - clamp(t, 0, 1), 3),
+  inQuad: t => { t = clamp(t, 0, 1); return t * t; },
   inOutCubic: t => { t = clamp(t, 0, 1); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; },
 };
 const popIn = (t, delay = 0, dur = 0.5) => ease.outBack((t - delay) / dur);
@@ -244,10 +245,15 @@ const ART_FILES = {
   // 시트 10 (엔딩, 2026-12-03): the true ending's last picture, the shout balloon, party popper, bunting, 포기 button,
   // next arrow, sweat drop, cracked coin
   ending: ['en00_true.jpg', 'en01_shout', 'en02_popper', 'en03_bunting', 'en04_button', 'en05_next', 'en06_sweat', 'en07_coin_cracked'],
+  // 타이틀 (시트 t1·t2, 2026-12-04): the logo, the four notebook-tag buttons (labels written in code)
+  title: ['tt01_logo_a', 'tt02_btn_play', 'tt02_btn_album', 'tt02_btn_set', 'tt02_btn_exit'],
   lounge: ['lg00_bg.jpg', 'lg01_ribbon', 'lg02_button', 'lg03_badge', 'lg04_ticket', 'lg05_lock', 'lg06_card', 'lg07_card_can', 'lg08_card_max', 'lg09_card_locked', 'lg10_icon_entry', 'lg11_icon_board', 'lg12_icon_jar', 'lg13_icon_hq'],
 };
+// ART_LEFT: pictures still loading (the title waits for all of them, so no picture decodes in the middle of its intro)
+let ART_LEFT = Object.values(ART_FILES).reduce((n, ids) => n + ids.length, 0);
 for (const [dir, ids] of Object.entries(ART_FILES)) for (const f of ids) {   // (a name with its own extension, e.g. a .jpg background, keeps it; the id drops it)
-  const id = f.replace(/\.\w+$/, ''), im = new Image(); im.onload = () => { ART[id] = im; if (id === 'pl19_meter_bar') ART.pl19_meter_bar_tile = barTile(im); }; im.src = `assets/${dir}/${f.includes('.') ? f : f + '.webp'}`;
+  const id = f.replace(/\.\w+$/, ''), im = new Image(); im.onerror = () => ART_LEFT--;
+  im.onload = () => { ART_LEFT--; if (im.decode) im.decode().catch(() => { }); ART[id] = im; if (id === 'pl19_meter_bar') ART.pl19_meter_bar_tile = barTile(im); }; im.src = `assets/${dir}/${f.includes('.') ? f : f + '.webp'}`;
 }
 // the 내기 gauge's seamless repeat (pl19_meter_bar, sheet M1: a 1218×107 striped pill, no sticker band, made to slide
 // inside the meter's track; stripes every ~82 px). The repeat is the 164 columns (two stripes) before the right cap at
@@ -332,7 +338,8 @@ function tone(type, f0, f1, len, vol, at = 0) {
 }
 const SFX_GAP = { tick: 0.035, pop: 0.05, gulp: 0.05 };
 function sfx(n, p = 0) {
-  if (!AU.ctx) return; const t = AU.ctx.currentTime; if (SFX_GAP[n] && t - (AU.last[n] || 0) < SFX_GAP[n]) return; AU.last[n] = t;
+  if (!AU.ctx) return; if (scene === 'title' && n !== 'ui' && n !== 'launch') return;   // (the title's demo board plays silently)
+  const t = AU.ctx.currentTime; if (SFX_GAP[n] && t - (AU.last[n] || 0) < SFX_GAP[n]) return; AU.last[n] = t;
   if (n === 'tick') tone('triangle', 1500 + rnd(-200, 200), 900, 0.05, 0.05);
   else if (n === 'pop') tone('square', 420, 900, 0.09, 0.06);
   else if (n === 'gulp') tone('sine', 300 + p * 40, 140, 0.12, 0.12);
@@ -556,7 +563,9 @@ if (/[?&]reset/.test(location.search)) { try { localStorage.removeItem(KEY); } c
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 3) save = Object.assign(fresh(), s, { meta: Object.assign(freshMeta(), s.meta) }); } catch (e) { }
 for (const s of SKILLS) if (save.lv[s.id] > s.max) save.lv[s.id] = save.shown[s.id] = s.max;   // (a node whose max came down)
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { } }
-const lv = id => save.lv[id] || 0;
+// LV_OVER: the title's showcase board (every part on) reads its levels from here instead of the save — never saved
+let LV_OVER = null;
+const lv = id => (LV_OVER || save.lv)[id] || 0;
 const vipLv = id => save.meta.vipLv[id] || 0;
 // ---- S: everything the tree and the perks give, summed (recomputed whenever any of them changes) ----
 let ST = {};
@@ -1546,6 +1555,7 @@ function drawJars(now) {
     if (art(id, x, cy, jw, jh)) { if (plinko.binFlash[i] > 0) artTint(id, x, cy, '#fff6c0', 0.6, jw, jh); else if (FEVX.lv > 0) artTint(id, x, cy, `hsl(${Math.round(((now * 300 + i * 36) % 360) / 30) * 30},90%,62%)`, 0.35, jw, jh); }
     else { ctx.fillStyle = '#c98a10aa'; ctx.beginPath(); ctx.roundRect(x - BIN_W / 2 + 3, PB.binY + 4, BIN_W - 6, 38, 8); ctx.fill(); }
     const lp = plinko.binPop[i], ls = 1 + 0.45 * lp;
+    if (scene === 'title') { ctx.restore(); continue; }   // (the title's showcase board: jars only, no ×numbers)
     ctx.save(); ctx.translate(x, jarLabelY(im)); ctx.scale(ls, ls * (1 - 0.15 * lp));   // (on the jar's dotted band)
     txt('×' + m, 0, 0, m >= 10 ? 16 : 17, lp > 0.3 || FEVX.lv > 0 ? '#c0392b' : PAL.line, 'center', 800, PAL.cream, 4);
     ctx.restore(); ctx.restore();
@@ -3492,7 +3502,7 @@ function setFullscreen(on) {
     if (p && p.catch) p.catch(() => { });
   } catch (e) { }
 }
-const gearShown = () => scene !== 'ending';
+const gearShown = () => scene !== 'ending' && scene !== 'title';   // (the title has its own 설정 button)
 const overGear = () => gearShown() && Math.hypot(mouse.x - GEAR.x, mouse.y - GEAR.y) < 22;
 function openSettings(on) { SET.on = on; SET.t = 0; SET.drag = null; SET.gear = 1; PLUNGER.holding = false; sfx('ui'); }
 function setBurst(x, y, c, n = 10, sp = 200) { for (let q = 0; q < n; q++) { const a = rnd(0, 6.283), v = rnd(sp * 0.4, sp); SET.fx.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, t: rnd(0.3, 0.5), s: rnd(2.5, 4.5), c }); } }
@@ -3546,7 +3556,8 @@ function drawSlider(id, key, x0, x1, y, on, now, dt) {
 function drawSettings(now, dt) {
   SET.t += dt;
   if (!mouse.down && SET.drag) { SET.drag = null; saveSettings(); sfx('ui'); }   // a slider was let go
-  const cx = W / 2, PW = 520, RH = 62, PH = 62 + SETTING_ROWS.length * RH + 10, top = (H - PH) / 2, pk = popIn(SET.t, 0.02, 0.45);
+  const toTitle = scene !== 'title';   // in the game the board ends with a 타이틀로 button
+  const cx = W / 2, PW = 520, RH = 62, PH = 62 + SETTING_ROWS.length * RH + 10 + (toTitle ? 62 : 0), top = (H - PH) / 2, pk = popIn(SET.t, 0.02, 0.45);
   ctx.fillStyle = `rgba(16,22,64,${0.55 * Math.min(1, SET.t * 5)})`; ctx.fillRect(0, 0, W, H);   // the game dims behind the board
   btns = btns.filter(b => b.gear);   // (the screen's own buttons sleep under the board; the gear still closes it)
   ctx.save(); ctx.translate(cx, top + PH / 2); ctx.scale(pk, pk); ctx.translate(-cx, -(top + PH / 2));
@@ -3578,7 +3589,14 @@ function drawSettings(now, dt) {
     btns.push({ ...hit, fn: () => { r.set(!r.get()); SET.pop[r.id] = 1; sfx('ui'); setBurst(tcx, y, on ? '#bcc6e4' : '#5bd46a'); } });
   });
   // (the 🧪 테스트 panel and the 진행 초기화 button were removed for the company test build, 2026-12-04: the title screen
-  //  takes over)
+  //  takes over) — 타이틀로: back to the title; 이어하기 there picks the game up where it was (a run cut off halfway
+  //  starts over, as on a reload)
+  if (toTitle) {
+    const by = top + 60 + SETTING_ROWS.length * RH + 4, bk = popIn(SET.t, 0.15 + SETTING_ROWS.length * 0.06, 0.4);
+    ctx.save(); ctx.translate(cx, by); ctx.scale(bk, bk); ctx.translate(-cx, -by);
+    pillBtn(cx - 100, by - 23, 200, 46, '타이틀로', () => { openSettings(false); PLUNGER.holding = false; wheelWipe(() => { PHONE.on = false; PLUNGER.holding = false; openTitle(); }); }, '#ffd23f', 0, 18);
+    ctx.restore();
+  }
   // a round X in the corner (pops in last and wiggles on hover)
   const xx = cx + PW / 2 - 6, xy = top + 6, xk = popIn(SET.t, 0.35, 0.4), hov = Math.hypot(mouse.x - xx, mouse.y - xy) < 20;
   btns.push({ x: xx - 20, y: xy - 20, w: 40, h: 40, fn: () => openSettings(false) });
@@ -3612,13 +3630,13 @@ cv.addEventListener('pointerdown', e => {
     FS_TRIED = true; setFullscreen(true);        //  the 전체 화면 switch in the settings turns it off again). iPhone has no
     try { const p = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); if (p && p.catch) p.catch(() => { }); } catch (err) { }   //  fullscreen: there the home-screen icon does it
   }
-  if (SET.on || overGear() || PHONE.on || scene === 'ending') return;   // (taps for the board, the gear, the phone and the story are handled on release)
+  if (TRANS.on || SET.on || overGear() || PHONE.on || scene === 'ending') return;   // (taps for the board, the gear, the phone and the story are handled on release)
   if (scene === 'day') { if (ROLL.on) skipRoll(); else holdStart(); }
 });
 addEventListener('pointerup', () => {
   holdEnd();
   const click = mouse.down && !mouse.moved, bulked = mouse.bulk > 0; mouse.down = false; NIGHT.drag = null;
-  if (!click) return;
+  if (!click || TRANS.on) return;   // (nothing takes a tap while the wheel wipe runs)
   for (const b of btns) if (mouse.x > b.x && mouse.x < b.x + b.w && mouse.y > b.y && mouse.y < b.y + b.h) { b.fn(); return; }
   if (PHONE.on) { phoneTap(); return; }
   if (scene === 'ending') { endingTap(); return; }
@@ -3633,12 +3651,281 @@ addEventListener('pointerup', () => {
 addEventListener('pointercancel', () => { holdEnd(); mouse.down = false; NIGHT.drag = null; });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
-  if (e.code === 'Escape' && !e.repeat && (SET.on || gearShown())) { openSettings(!SET.on); return; }   // Esc: the settings board
+  if (TRANS.on) { if (e.code === 'Space') e.preventDefault(); return; }
+  if (e.code === 'Escape' && !e.repeat && scene === 'title' && TITLE.album) { TITLE.album = 0; sfx('ui'); return; }
+  if (e.code === 'Escape' && !e.repeat && (SET.on || gearShown() || scene === 'title')) { openSettings(!SET.on); return; }   // Esc: the settings board
+  if ((e.code === 'Space' || e.code === 'Enter') && scene === 'title') { e.preventDefault(); if (!e.repeat && !SET.on && !TITLE.album) titlePress(0); return; }
   if (e.code !== 'Space') return; e.preventDefault(); if (e.repeat || SET.on) return; audioInit();
   if (PHONE.on) phoneTap(); else if (scene === 'ending') endingTap(); else if (scene === 'day') { if (ROLL.on) skipRoll(); else holdStart(); }
 });
 addEventListener('keyup', e => { if (e.code === 'Space') holdEnd(); });
 addEventListener('pagehide', persist);
+
+// =====================================================================
+// TITLE (시안 3 picked 2026-12-04, then 2026-12-04 the user: "our own board, full screen"): the logo on the left, four
+// notebook-tag buttons on the right, and behind them OUR pinball board filling the screen — every part switched on for
+// the show (LV_OVER: the save is never touched) and seeds raining through it on the real physics, silently. The logo
+// drops in stretched and lands with a squash; the buttons shoot in from the right. 시작하기 sends it all flying off and
+// picks the game up where it was left (resumeGame). Smoothness: the intro waits until every picture has loaded; the
+// logo and the buttons (labels baked in) are painted once at the screen's resolution and only stamped each frame.
+// =====================================================================
+const TITLE = { t: 0, next: 0, leave: null, album: 0, albumT: 0, hov: [], hovT: [], press: [], toast: -9, still: null, stillKey: '' };
+const TT_LOGO = { x: 262, y: 262, w: 336 };
+const TT_BTNS = [['tt02_btn_play', '시작하기'], ['tt02_btn_album', '엔딩 앨범'], ['tt02_btn_set', '설정'], ['tt02_btn_exit', '나가기']]
+  .map(([id, label], i) => ({ id, label, x: 736, y: 178 + i * 74, w: 330 }));
+const TT_LV = { peg: 3, bumper: 1, bumperAmp: 2, shine: 1, twin: 1, honey: 1, target: 1, wheel: 1, mole: 1, flip: 1, magnet: 1, kicker: 1 };
+// the board's camera on the title: zoomed until the table runs off both sides of the screen
+const TCAM = (() => { const s = 1.24, cx = (PB.x0 + PB.x1) / 2, cy = (PB.top - 12 + PB.binY + 60) / 2; return { s, tx: W / 2 - cx * s, ty: H / 2 - cy * s + 4 }; })();
+function openTitle() {
+  scene = 'title'; Object.assign(TITLE, { t: 0, next: 0.6, leave: null, album: 0, toast: -9, fade: !TRANS.on, L: { y: -300, vy: 0, d: 0, dv: 0, r: -0.05, rv: 0, n: 0, done: false, hold: 0, up: 0 } });
+  TT_BTNS.forEach((b, i) => { TITLE.hov[i] = false; TITLE.hovT[i] = -9; TITLE.press[i] = -9; });
+  // a game already under way (the first call answered, or past the first run / 회차, or the lounge waiting): 이어하기
+  const m = save.meta; TT_BTNS[0].label = m.introSeen || save.day > 1 || m.cycle > 1 || m.pending ? '이어하기' : '시작하기';
+  LV_OVER = TT_LV; computeStats(); ttClear();
+}
+function ttClear() {   // the demo's seeds and marks off the table — before the game takes over
+  plinko.balls = []; plinko.pops = []; plinko.parts = []; TALLY.clear(); FLOATS.length = 0; feverReset(); DAY.total = 0; WHEEL.gauge = 0;
+}
+// the logo's drop: y (its centre) and vy, d (squash: + flat, − tall) and its speed, r (tilt) and its speed
+function ttLogoStep(dt) {
+  const L = TITLE.L, rest = TT_LOGO.y, n = 4, h = dt / n;
+  for (let i = 0; i < n; i++) {
+    if (L.hold > 0) {   // planted on the floor while the squash builds; it springs up as the squash lets go
+      if ((L.hold -= h) <= 0) { L.vy = L.up; if (!L.vy) L.done = true; }
+    } else if (!L.done) {
+      L.vy += 4200 * h; L.y += L.vy * h;
+      if (L.y >= rest && L.vy > 0) {   // contact: the speed goes into the squash; what's left bounces it back up
+        L.y = rest; L.dv += L.vy * (L.n ? 0.003 : 0.0038); L.rv += (L.n ? -0.25 : 0.5) * L.vy / 2000; L.n++;
+        L.up = L.vy > 300 ? -L.vy * 0.22 : 0; L.vy = 0; L.hold = L.n === 1 ? 0.075 : 0.05;
+      }
+    }
+    L.dv += (-520 * L.d - 13 * L.dv) * h; L.d += L.dv * h;
+    L.rv += (-260 * L.r - 9 * L.rv) * h; L.r += L.rv * h;
+  }
+  return L;
+}
+function ttLeave() { LV_OVER = null; computeStats(); ttClear(); STILL.key = ''; resumeGame(); }
+// the board's still layers (backdrop, wood, felt, the faint sunflower) under the title's camera, painted once per
+// screen size and stamped (as stampStill does for the run)
+function ttStill(now) {
+  const T = TITLE, key = cv.width + '|' + cv.height + '|' + hasArt('pl01_felt');
+  if (T.stillKey !== key) {
+    if (!T.still || T.still.width !== cv.width || T.still.height !== cv.height) { T.still = document.createElement('canvas'); T.still.width = cv.width; T.still.height = cv.height; }
+    const keep = ctx; ctx = T.still.getContext('2d'); ctx.setTransform(K, 0, 0, K, 0, 0);
+    drawBackdrop(); ctx.save(); ctx.translate(TCAM.tx, TCAM.ty); ctx.scale(TCAM.s, TCAM.s); drawBoardStill(now); ctx.restore();
+    ctx = keep; T.stillKey = key;
+  }
+  ctx.drawImage(T.still, 0, 0, W, H);   // (in the current transform: the intro's zoom-settle scales it with the rest)
+}
+function ttPic(id, x, y, w, rot = 0, sx = 1, sy = 1) {   // centred, at its own proportions, never wider than half its pixels (@2x art)
+  const im = ART[id]; if (!im) return 0; w = Math.min(w, im.width / 2); const h = w * im.height / im.width;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(sx, sy); ctx.drawImage(im, -w / 2, -h / 2, w, h); ctx.restore(); return h;
+}
+const ttJelly = (t, amt, dur) => { if (t < 0 || t > dur) return [1, 1]; const k = 1 - t / dur, w = Math.sin(t / dur * Math.PI * 3) * k * amt; return [1 + w, 1 - w]; };
+function ttRect(b) { const im = ART[b.id], h = im ? b.w * im.height / im.width : 60; return { x: b.x - b.w / 2, y: b.y - h / 2, w: b.w, h }; }
+function titlePress(i) {
+  const T = TITLE; if (T.leave != null || T.t < 1.1) return; T.press[i] = T.t; sfx('ui');
+  if (i === 0) { T.leave = T.t; sfx('launch'); wheelWipe(ttLeave); }
+  else if (i === 1) { T.album = 1; T.albumT = T.t; }   // (the board keeps playing behind the album)
+  else if (i === 2) openSettings(true);
+  else { setFullscreen(false); try { window.close(); } catch (e) { } T.toast = T.t; }   // (a page may only close a window it opened: else a note)
+}
+function drawTitle(now, dt) {
+  const T = TITLE;
+  if (ART_LEFT > 0 || !hasArt('tt01_logo_a')) { ctx.fillStyle = '#16245e'; ctx.fillRect(0, 0, W, H); return; }   // (the intro waits for every picture)
+  T.t += dt; const t = T.t, lvT = T.leave != null ? Math.min(1, (t - T.leave) / 0.5) : 0;   // (the wheel wipe does the leaving)
+  // --- our board behind, filling the screen (comes in with a quick zoom-settle); a handful of seeds drops in now and
+  //     then and runs through every part on the real physics ---
+  if (dt) {
+    WHEEL.gauge = 0;   // (no FEVER on the title)
+    if (t > T.next) {
+      T.next = t + rnd(0.9, 1.4);
+      const n = 3 + Math.floor(rnd(0, 3)), x0 = rnd(PB.x0 + 60, LANE_X - 80);
+      for (let i = 0; i < n; i++) { const b = newSeed(x0 + i * 16 + rnd(-6, 6), PB.top + 24 + rnd(0, 10)); b.cleared = true; b.vx = rnd(-90, 90); b.vy = rnd(0, 80); b.gold = Math.random() < 0.15; plinko.balls.push(b); }
+    }
+    updatePlinko(dt);
+    if (plinko.balls.length > 60) plinko.balls.splice(0, plinko.balls.length - 60);
+    TALLY.clear(); plinko.pops.length = 0; FLOATS.length = 0;   // (no numbers on the show board)
+  }
+  const z = 1.1 - 0.1 * ease.outCubic(t / 0.6);
+  ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
+  ttStill(now);
+  ctx.save(); ctx.translate(TCAM.tx, TCAM.ty); ctx.scale(TCAM.s, TCAM.s);
+  // (drawBoard without its seed-count plate: no numbers on the show board)
+  ctx.lineJoin = 'round'; ctx.save(); fieldPath(); ctx.clip(); drawTube(now); ctx.restore();
+  fieldPath(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 9; ctx.stroke(); fieldPath(); ctx.strokeStyle = BOARD_INK.line; ctx.lineWidth = 3.5; ctx.stroke();
+  ctx.fillStyle = BOARD_INK.wood; ctx.strokeStyle = BOARD_INK.line; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(LANE_X, GAUGE.top - 2, GAUGE.x1 + 2 - LANE_X, PB.binY + 46 - GAUGE.top, [6, 6, 0, 0]); ctx.fill(); ctx.stroke();
+  drawGauge(now);
+  drawParts(now); drawJars(now); drawSeeds(now); drawFx(now);
+  ctx.restore(); ctx.restore();
+  // a soft navy shade over the board so the logo and the buttons stand out; the screen fades up from navy
+  ctx.fillStyle = 'rgba(16,22,64,0.28)'; ctx.fillRect(0, 0, W, H);
+  if (T.fade && t < 0.35) { ctx.fillStyle = `rgba(22,36,94,${1 - t / 0.35})`; ctx.fillRect(0, 0, W, H); }
+  // --- the logo: drops in stretched, lands with a squash that rings out, floats, hops now and then (every shape
+  //     flows into the next: crouch → stretch up → squash on landing that rings out); on 시작하기 it crouches and
+  //     shoots up out of the screen ---
+  const td = t - 0.25;
+  if (td > 0) {
+    // the drop is a little simulation (ttLogoStep): it falls under gravity, stretching more the faster it goes; the
+    // impact squashes it flat from its bottom edge and it springs back up a short way, lands again softer, and the
+    // squash rings out on a spring. The idle float and hop are layered on once it has settled
+    const L = ttLogoStep(dt), set = clamp((t - 1.6) / 0.6, 0, 1);
+    let ly = L.y, rot = L.r + Math.sin(t * 1.3) * 0.02 * set;
+    const st = clamp(Math.abs(L.vy) / 9000, 0, 0.2);   // speed stretch, along the fall
+    let sx = (1 + L.d) * (1 - st * 0.6), sy = (1 - L.d) * (1 + st);
+    {
+      ly += Math.sin((t - 1.6) * 2) * 4 * set;
+      const hop = (t - 2) % 4.2;
+      if (T.leave == null && t > 2) {
+        if (hop < 0.16) { const c = Math.sin(hop / 0.16 * Math.PI); sx *= 1 + 0.08 * c; sy *= 1 - 0.08 * c; }   // crouch (back to round as it leaves)
+        else if (hop < 0.56) { const u = (hop - 0.16) / 0.4, a = Math.sin(u * Math.PI); ly -= a * 18; sx *= 1 - 0.05 * a; sy *= 1 + 0.06 * a; }   // up and down, stretched
+        else { const [jx, jy] = ttJelly(hop - 0.56, 0.1, 0.4); sx *= jx; sy *= jy; }   // lands: a squash that rings out (starts round)
+      }
+    }
+    if (lvT > 0) { if (lvT < 0.25) { const c = Math.sin(lvT / 0.25 * Math.PI / 2); sx *= 1 + 0.15 * c; sy *= 1 - 0.15 * c; } else { const u = ease.inQuad((lvT - 0.25) / 0.75); ly -= u * 560; sx *= 1.15 - 0.3 * Math.min(1, u * 4); sy *= 0.85 + 0.4 * Math.min(1, u * 4); } }
+    const im = ART.tt01_logo_a, lw = Math.min(TT_LOGO.w, im.width / 2), lh = lw * im.height / im.width;
+    ctx.save(); ctx.translate(TT_LOGO.x, ly + lh / 2); ctx.rotate(rot); ctx.scale(sx, sy); ctx.translate(0, -lh / 2);
+    sprite('ttLogo', lw, lh, () => { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(im, -lw / 2, -lh / 2, lw, lh); });   // (painted once: a stamp a frame)
+    ctx.restore();
+  }
+  // --- the buttons: shoot in from the right (stretched), squash on arrival, swell when hovered, squash when pressed ---
+  const live = T.leave == null && !T.album && !SET.on;
+  TT_BTNS.forEach((b, i) => {
+    const e = t - (0.85 + i * 0.1); if (e <= 0) return;
+    let x = b.x + (1 - ease.outBack(e / 0.42, 1.8)) * 460, sx = 1, sy = 1;
+    if (e < 0.3) { sx = 1.18; sy = 0.84; } else { const [, qx, qy] = springPop(e - 0.3, 0.4, 0.3, 0.35, 1.4); sx = qx; sy = qy; }
+    if (lvT > 0) { const u = ease.inQuad(clamp((lvT - i * 0.08) / 0.6, 0, 1)); x += u * 520; sx *= 1 + u * 0.25; sy *= 1 - u * 0.15; }
+    const r = ttRect(b), over = live && mouse.x > r.x && mouse.x < r.x + r.w && mouse.y > r.y && mouse.y < r.y + r.h;
+    if (over !== T.hov[i]) { T.hov[i] = over; T.hovT[i] = t; }
+    const ht = t - T.hovT[i], hk = over ? 1 + 0.06 * ease.outBack(ht / 0.25) : 1 + 0.06 * (1 - ease.outCubic(ht / 0.2));
+    const [px, py] = ttJelly(t - T.press[i], 0.2, 0.45), [hx, hy] = over ? ttJelly(ht, 0.1, 0.4) : [1, 1];
+    ctx.save(); ctx.translate(x, b.y + Math.sin(t * 2.2 + i * 0.9) * 1.5); ctx.scale(sx * hk * px * hx, sy * hk * py * hy);
+    if (over) ctx.rotate(Math.sin(ht * 18) * 0.015 * Math.max(0, 1 - ht * 2));
+    const im = ART[b.id], h = b.w * im.height / im.width;
+    sprite('ttBtn' + i + b.label, b.w, h, () => {   // the tag and its label painted once (label in the white window: 8%–75% of the width)
+      ctx.imageSmoothingQuality = 'high'; ctx.drawImage(im, -b.w / 2, -h / 2, b.w, h);
+      ctx.font = `900 25px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = PAL.line;
+      ctx.fillText(b.label, -b.w / 2 + b.w * 0.415, -h * 0.04 + 1);
+    });
+    ctx.restore();
+    if (live && e > 0.4) btns.push({ ...r, fn: () => titlePress(i) });
+  });
+  cv.style.cursor = T.hov.some(v => v) ? 'pointer' : 'default';
+  // 나가기 where the page can't close itself: a little note by the button
+  const te = t - T.toast;
+  if (te < 2.4) {
+    const [k, qx, qy] = springPop(te, 0.35, 0.3), a = clamp((2.4 - te) / 0.3, 0, 1);
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(TT_BTNS[3].x, TT_BTNS[3].y + 52); ctx.scale(k * qx, k * qy);
+    txt('브라우저 탭을 닫으면 끝나요', 0, 0, 18, '#fff6e8', 'center', 900, PAL.line, 4); ctx.restore();
+  }
+  if (T.album) drawAlbum(now);
+}
+// 엔딩 앨범: the three endings as cards — each one seen shows its picture and how many times; the rest are locked
+const ALBUM = [{ k: 'bad', name: '배드 엔딩', pic: 'en07_coin_cracked' }, { k: 'happy', name: '해피 엔딩', pic: 'en02_popper' }, { k: 'true', name: '진엔딩', pic: 'en00_true' }];
+function drawAlbum(now) {
+  const T = TITLE, at = T.t - T.albumT, cx = W / 2, PW = 600, PH = 330, top = (H - PH) / 2, pk = popIn(at, 0, 0.45);
+  ctx.fillStyle = `rgba(16,22,64,${0.6 * Math.min(1, at * 5)})`; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.translate(cx, top + PH / 2); ctx.scale(pk, pk); ctx.translate(-cx, -(top + PH / 2));
+  if (!PAPER(cx - PW / 2 - 3, top - 3, PW + 6, PH + 6, 0.3)) {
+    ctx.fillStyle = PAL.line; ctx.beginPath(); ctx.roundRect(cx - PW / 2 + 4, top + 7, PW, PH, 20); ctx.fill();
+    ctx.fillStyle = '#fff8e6'; ctx.strokeStyle = PAL.line; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(cx - PW / 2, top, PW, PH, 20); ctx.fill(); ctx.stroke();
+  }
+  txt('엔딩 앨범', cx, top + 40, 30, '#ffd23f', 'center', 900, PAL.line, 5);
+  const E = save.meta.endings || {};
+  ALBUM.forEach((c, i) => {
+    const n = E[c.k] || 0, x = cx + (i - 1) * 180, y = top + 190, [k, qx, qy] = springPop(at - 0.15 - i * 0.08, 0.35, 0.3), cw = 156, ch = 200;
+    if (k <= 0.01) return;
+    ctx.save(); ctx.translate(x, y); ctx.scale(k * qx, k * qy); ctx.rotate((i - 1) * 0.04 + Math.sin(now * 1.6 + i) * 0.01);
+    ctx.fillStyle = PAL.line; ctx.beginPath(); ctx.roundRect(-cw / 2 + 4, -ch / 2 + 6, cw, ch, 16); ctx.fill();
+    ctx.fillStyle = n ? '#fffdf4' : '#d9dcea'; ctx.strokeStyle = PAL.line; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.roundRect(-cw / 2, -ch / 2, cw, ch, 16); ctx.fill(); ctx.stroke();
+    if (n) {
+      if (c.pic === 'en00_true' && ART.en00_true) {   // the last picture, cropped into a little window
+        const im = ART.en00_true, ww = 128, wh = 92, sw = im.height * ww / wh;
+        ctx.save(); ctx.beginPath(); ctx.roundRect(-ww / 2, -62 - wh / 2 + 10, ww, wh, 10); ctx.clip(); ctx.drawImage(im, (im.width - sw) / 2, 0, sw, im.height, -ww / 2, -62 - wh / 2 + 10, ww, wh); ctx.restore();
+        ctx.strokeStyle = PAL.line; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(-ww / 2, -62 - wh / 2 + 10, ww, wh, 10); ctx.stroke();
+      } else ttPic(c.pic, 0, -42, 92, Math.sin(now * 2 + i) * 0.06);
+      txt(c.name, 0, 38, 20, PAL.line, 'center', 900);
+      txt('×' + n, 0, 72, 24, '#ffd23f', 'center', 900, PAL.line, 4);
+    } else {
+      if (!ttPic('lg05_lock', 0, -40, 60, Math.sin(now * 3 + i) * 0.08)) txt('🔒', 0, -40, 40, PAL.line);
+      txt('???', 0, 38, 22, '#8a90b0', 'center', 900);
+    }
+    ctx.restore();
+  });
+  // a round X in the corner (as on the settings board)
+  const xx = cx + PW / 2 - 6, xy = top + 6, xk = popIn(at, 0.35, 0.4), hov = Math.hypot(mouse.x - xx, mouse.y - xy) < 20;
+  ctx.save(); ctx.translate(xx, xy); ctx.scale(xk * (hov ? 1.12 : 1), xk * (hov ? 1.12 : 1)); ctx.rotate(hov ? Math.sin(now * 10) * 0.15 : 0);
+  ctx.fillStyle = '#ff8a7a'; ctx.strokeStyle = PAL.line; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 17, 0, 6.283); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#fff6e8'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-6, -6); ctx.lineTo(6, 6); ctx.moveTo(6, -6); ctx.lineTo(-6, 6); ctx.stroke(); ctx.lineCap = 'butt';
+  ctx.restore(); ctx.restore();
+  if (!SET.on) btns.push({ x: 0, y: 0, w: W, h: H, fn: () => { T.album = 0; sfx('ui'); } });   // (a tap anywhere closes it)
+}
+
+// ---------------------------------------------------------------------
+// WHEEL WIPE — the screen change between the title and the game: the screen closes into a black 쳇바퀴 (rim, spokes and
+// a 햄찌 running inside, all inked black) that rolls as it is sucked into the middle; a beat of black (the scene
+// changes there), then the wheel pops back out with a jelly wobble and opens on the new scene
+// ---------------------------------------------------------------------
+const TRANS = { on: false, t: 0, fn: null, fired: false, cv: null };
+const TR_CLOSE = 0.7, TR_HOLD = 0.18, TR_OPEN = 0.7;
+function wheelWipe(fn) { if (TRANS.on) return false; Object.assign(TRANS, { on: true, t: 0, fn, fired: false }); return true; }
+function wipeWheel(a, ang, ph) {   // the wheel and its runner, rim radius 47.5 around 0,0 (inked black after); a: the spokes and 햄찌
+  const IN = 34, OUT = 48;
+  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(0, 0, OUT, 0, 6.283); ctx.moveTo(IN, 0); ctx.arc(0, 0, IN, 0, 6.283); ctx.fill('evenodd');   // the rim
+  ctx.save(); ctx.rotate(ang); ctx.globalCompositeOperation = 'destination-out';   // its rungs: little windows that roll round
+  for (let i = 0; i < 18; i++) { ctx.save(); ctx.rotate(i * 6.283 / 18); ctx.beginPath(); ctx.roundRect(-2.2, -42.8, 4.4, 5.6, 1.6); ctx.fill(); ctx.restore(); }
+  ctx.restore();
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a;   // the spokes and the runner come in as the wheel gets small enough to read
+  ctx.save(); ctx.rotate(ang); ctx.strokeStyle = '#000'; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) { const an = -Math.PI / 2 + i * 2.094; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(an) * (IN + 1), Math.sin(an) * (IN + 1)); ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, 6.283); ctx.fill(); ctx.restore();
+  if (hasArt('pl10_running_hamster')) {   // (the same runner as on the board's wheel, running flat out)
+    const bob = Math.abs(Math.sin(ph)) * 3, sq = 1 + Math.sin(ph * 2) * 0.08;
+    ctx.save(); ctx.translate(0, 44 * 0.56 - bob); ctx.scale(sq, 2 - sq);
+    const paw = (lx, o) => { const s = Math.sin(ph + o), px = lx + s * 2.5, py = 11 + Math.max(0, -Math.cos(ph + o)) ** 2 * 3; art('pl10_paw', px, py, 7, 5.5); };
+    paw(-4, Math.PI / 2); paw(10, Math.PI * 1.5); paw(-9, 0); paw(5, Math.PI);
+    art('pl10_running_hamster', 0, 14 - ART.pl10_running_hamster.height / 4);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function drawTrans(dt) {
+  const T = TRANS; if (!T.on) return;
+  T.t += dt; const t = T.t;
+  if (!T.fired && t >= TR_CLOSE) { T.fired = true; const f = T.fn; T.fn = null; if (f) f(); }
+  if (t >= TR_CLOSE + TR_HOLD + TR_OPEN) { T.on = false; return; }
+  const Dc = Math.hypot(W, H) / 0.94 * 1.06;   // (the hole, 0.47 of the wheel, clears the screen's corners)
+  let D = 0, wob = 0;
+  // (a cartoon iris: it rushes in to a size where the wheel and its runner read, rolls there a beat, then breathes
+  //  out and gulps shut; opening, it pops out with a jelly wobble, rolls a beat, and whooshes off the screen)
+  const SR = H * 0.55;
+  if (t < TR_CLOSE) {
+    if (t < 0.22) { const u = t / 0.22; D = SR * 1.25 + (Dc - SR * 1.25) * (1 - u) * (1 - u); }
+    else if (t < 0.5) { const u = (t - 0.22) / 0.28; D = SR * (1.25 - 0.3 * u); wob = Math.sin(u * Math.PI * 2) * 0.03; }
+    else { const u = (t - 0.5) / (TR_CLOSE - 0.5); D = SR * 0.95 * (1 - inBack(u)); wob = Math.sin(u * Math.PI) * 0.1; }   // breath out, gulp
+  } else if (t > TR_CLOSE + TR_HOLD) {
+    const e = t - TR_CLOSE - TR_HOLD;
+    if (e < 0.2) { const u = e / 0.2; D = SR * 0.9 * Math.max(0, ease.outBack(u, 2.2)); wob = Math.sin(u * Math.PI * 3) * 0.12 * (1 - u); }   // pops out, wobbling
+    else if (e < 0.4) { const u = (e - 0.2) / 0.2; D = SR * (0.9 + 0.25 * u); wob = Math.sin(u * Math.PI * 2) * 0.03; }
+    else { const u = (e - 0.4) / (TR_OPEN - 0.4); D = SR * 1.15 + (Dc - SR * 1.15) * u * u; }
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (D < 0.5) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.restore(); return; }
+  let c = T.cv; if (!c || c.width !== cv.width || c.height !== cv.height) { c = T.cv = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; }
+  const main = ctx; ctx = c.getContext('2d');
+  try {
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.clearRect(0, 0, c.width, c.height);
+    const s = D / 100; ctx.setTransform(K, 0, 0, K, 0, 0); ctx.translate(W / 2, H / 2); ctx.scale(s * (1 + wob), s * (1 - wob));
+    wipeWheel(clamp(5 * (1 - D / Dc), 0, 1), t * 9, t * 22);
+    ctx.globalCompositeOperation = 'source-in'; ctx.fillStyle = '#000'; ctx.fillRect(-60, -60, 120, 120);   // ink it all black
+    ctx.globalCompositeOperation = 'destination-over'; const big = Math.hypot(W, H) / s * 2;   // and black all round the hole
+    ctx.beginPath(); ctx.rect(-big, -big, 2 * big, 2 * big); ctx.moveTo(47.5, 0); ctx.arc(0, 0, 47.5, 0, 6.283); ctx.fill('evenodd');
+    ctx.globalCompositeOperation = 'source-over';
+  } finally { ctx = main; }
+  ctx.drawImage(c, 0, 0); ctx.restore();
+}
 
 // =====================================================================
 // LOOP
@@ -3655,10 +3942,12 @@ function frame(t) {
   else if (scene === 'settle') { if (g) updatePlinko(sd); drawSettle(now, sd); cv.style.cursor = 'default'; }   // 빠른 정산 (VIP)
   else if (scene === 'night') { tickParts(g); drawNight(now, g); if (g) bulkBuy(); }
   else if (scene === 'ending') { updateEnding(dt); if (scene === 'ending') drawEnding(now, dt); cv.style.cursor = 'default'; }
+  else if (scene === 'title') drawTitle(now, g);
   if (scene === 'rebirth') { tickParts(g); drawRebirth(now, g); cv.style.cursor = 'default'; }   // (not "else": the frame the ending hands over draws the lounge, not one last ending frame with no step — that flashed the phone back at its normal size)
   if (PHONE.on) { if (g) updatePhone(g); drawPhoneCall(now); }
   drawGear(now);
   if (SET.on) drawSettings(now, dt);
+  drawTrans(dt);
   { const q = scene === 'ending'; if (q !== AU.bgmQuiet) { AU.bgmQuiet = q; applyVolumes(); } }   // the music fades out for the endings
   requestAnimationFrame(frame);
 }
@@ -3670,11 +3959,14 @@ function bulkBuy() {
   mouse.bulkT = 0.09; if (buySkill(s, true)) mouse.bulk++;
 }
 computeStats();
-// a reload picks up where the player was: the VIP lounge, the tree (a run's money that hadn't landed yet is paid first),
+// 시작하기 picks up where the player was: the VIP lounge, the tree (a run's money that hadn't landed yet is paid first),
 // or the board (a run cut off halfway starts over: the balls in flight can't be saved)
-if (save.meta.pending) openRebirth();
-else if (save.at === 'settle' || save.at === 'night') { if (save.at === 'settle') settleBank({ total: save.settleTotal || 0, t: 0 }); WALLET.shown = save.cash; openNight(); }
-else startDay();
+function resumeGame() {
+  if (save.meta.pending) openRebirth();
+  else if (save.at === 'settle' || save.at === 'night') { if (save.at === 'settle') settleBank({ total: save.settleTotal || 0, t: 0 }); WALLET.shown = save.cash; openNight(); }
+  else startDay();
+}
+openTitle();   // every load opens on the title
 // the cartoon font arrives from the web a moment after the start: every cached picture with text in it is redrawn then
 if (document.fonts) Promise.all(['900 20px "Noto Sans KR"', '700 20px "Noto Sans KR"', '500 20px "Noto Sans KR"'].map(f => document.fonts.load(f))).then(() => { GLYPH.clear(); SPR.clear(); BUBW.clear(); STILL.key = ''; }).catch(() => {});
 requestAnimationFrame(frame);
